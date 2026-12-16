@@ -5,6 +5,10 @@ optimisation) and AEO (answer engine optimisation). It crawls a site, checks whe
 Claude and Perplexity mention it, and has specialist agents write findings and proposals as files in
 your repository. **The agents only propose: nothing changes on the site until you approve it.**
 
+**See it on real sites:** [we audited two live sites](https://www.3i4tech.com/blog/claude-code-seo-plugin)
+and wrote down what it found, what it got wrong and what it cost. También
+[en español](https://www.3i4tech.com/es/blog/skills-seo-claude-code).
+
 ## Install
 
 ```bash

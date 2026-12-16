@@ -13,11 +13,29 @@ export interface Link {
   text: string;
 }
 
+export interface Alternate {
+  lang: string;
+  href: string;
+}
+
+export interface Image {
+  src: string | null;
+  alt: string | null;
+  width: number | null;
+  height: number | null;
+  loading: string | null;
+}
+
 export interface PageFacts {
   title: string | null;
   metaDescription: string | null;
   metaRobots: string | null;
   canonical: string | null;
+  hreflang: Alternate[];
+  openGraph: Record<string, string>;
+  twitter: Record<string, string>;
+  images: Image[];
+  imageCount: number;
   headings: Heading[];
   jsonLd: unknown[];
   links: Link[];
@@ -29,6 +47,12 @@ export const LIMITS = {
   text: 2_000,
   headings: 200,
   links: 2_000,
+  hreflang: 100,
+  socialTags: 30,
+  socialText: 500,
+  images: 100,
+  imageSrc: 500,
+  imageAlt: 200,
   jsonLdBlocks: 50,
   jsonLdDepth: 64,
   depth: 512,
@@ -68,6 +92,35 @@ export const cleanText = (text: string, max = LIMITS.text): string =>
 
 const attr = (element: Element, name: string): string | null =>
   element.attrs.find((a) => a.name === name)?.value ?? null;
+
+// The size attributes hold whole pixels; "auto" or "100%" reserves no space.
+const pixels = (text: string | null): number | null =>
+  text !== null && /^\s*\d{1,5}(px)?\s*$/i.test(text) ? Number.parseInt(text, 10) : null;
+
+function imageOf(element: Element): Image {
+  const src = attr(element, "src")?.trim() || attr(element, "data-src")?.trim() || null;
+  const alt = attr(element, "alt");
+  return {
+    // An inline image's bytes say nothing a check needs.
+    src: src === null ? null : cleanText(src.replace(/^(data:[^,;]*).*$/is, "$1"), LIMITS.imageSrc),
+    alt: alt === null ? null : cleanText(alt, LIMITS.imageAlt),
+    width: pixels(attr(element, "width")),
+    height: pixels(attr(element, "height")),
+    loading: attr(element, "loading")?.trim().toLowerCase().slice(0, 20) ?? null,
+  };
+}
+
+// The first value of a repeated tag is the one kept, as for the other metadata.
+function addSocialTag(facts: PageFacts, name: string, content: string): void {
+  const tags = name.startsWith("og:")
+    ? facts.openGraph
+    : name.startsWith("twitter:")
+      ? facts.twitter
+      : null;
+  if (tags === null || name.length > 60 || Object.hasOwn(tags, name)) return;
+  if (Object.keys(tags).length < LIMITS.socialTags)
+    tags[name] = cleanText(content, LIMITS.socialText);
+}
 
 const isElement = (node: Node): node is Element => "tagName" in node;
 
@@ -182,6 +235,11 @@ export function extractPageFacts(html: string): PageFacts {
     metaDescription: null,
     metaRobots: null,
     canonical: null,
+    hreflang: [],
+    openGraph: {},
+    twitter: {},
+    images: [],
+    imageCount: 0,
     headings: [],
     jsonLd: [],
     links: [],
@@ -203,10 +261,25 @@ export function extractPageFacts(html: string): PageFacts {
           facts.metaDescription = cleanText(content);
         if (content !== null && name === "robots" && facts.metaRobots === null)
           facts.metaRobots = cleanText(content);
-      } else if (tag === "link" && facts.canonical === null) {
+        // Open Graph uses `property` and Twitter `name`, but sites mix them and readers accept both.
+        const social = attr(node, "property")?.trim().toLowerCase() ?? name;
+        if (content !== null && social !== undefined) addSocialTag(facts, social, content);
+      } else if (tag === "link") {
         const rel = attr(node, "rel")?.toLowerCase().split(/\s+/) ?? [];
         const href = attr(node, "href");
-        if (rel.includes("canonical") && href !== null) facts.canonical = cleanText(href);
+        if (rel.includes("canonical") && href !== null && facts.canonical === null)
+          facts.canonical = cleanText(href);
+        const lang = attr(node, "hreflang");
+        if (
+          rel.includes("alternate") &&
+          lang !== null &&
+          href !== null &&
+          facts.hreflang.length < LIMITS.hreflang
+        )
+          facts.hreflang.push({ lang: cleanText(lang, 40), href: cleanText(href) });
+      } else if (tag === "img") {
+        facts.imageCount += 1;
+        if (facts.images.length < LIMITS.images) facts.images.push(imageOf(node));
       } else if (tag === "script") {
         const type = attr(node, "type")?.split(";")[0]?.trim().toLowerCase();
         if (type === "application/ld+json" && facts.jsonLd.length < LIMITS.jsonLdBlocks)

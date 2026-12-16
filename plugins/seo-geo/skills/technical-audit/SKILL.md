@@ -16,6 +16,8 @@ description: How to read a site's crawl, Search Console, Bing Webmaster and spee
   no finding from it, and say in your reply which checks you could not run. Check `stop_reason` in
   `crawl.json` first: after anything but `complete`, a page that is absent proves nothing, and
   L01 and "no page for X" findings are not safe.
+- `seo-crawl` already wrote the findings that need no judgement (_What the crawl already decided_).
+  Never repeat those checks by hand.
 - Use only the checks below and those of `local-seo-playbook`. A check and the playbook check it
   refines (column "Playbook check") are one check: one finding per page for both. When several fire
   on one page (`speed.lcp_poor` and `speed.inp_poor`), record the most severe and put the others'
@@ -29,9 +31,15 @@ description: How to read a site's crawl, Search Console, Bing Webmaster and spee
   (`home_allowed_for`), and each sitemap file read.
 - `pages.ndjson`, one JSON object per URL. A redirected URL has its first redirect's `status_code`
   and no content. `indexable` is false for a URL robots.txt disallows, a status outside 2xx, a
-  `noindex` robots meta or a canonical to another URL, and null when the page could not be read; it
-  does not look at the `X-Robots-Tag` header. `clicks_from_home` null means no link path from the
-  home page was found.
+  `noindex` in `robots_meta` or in `x_robots_tag` (the `X-Robots-Tag` header, when it addresses every
+  crawler or Googlebot) or a canonical to another URL, and null when the page could not be read.
+  `clicks_from_home` null means no link path from the home page was found. `hreflang` holds the
+  page's language links (T10), `open_graph` and `twitter` its social tags (M04) and `image_count`
+  how many images it has.
+- `images.ndjson`: up to 100 images of each page that has any, with `src`, `alt`, `width`, `height`
+  and `loading` (P02). `alt` null means no attribute; an empty one marks a decorative image.
+- `checks.json`: the ids of the findings this crawl wrote or found again, and under `skipped` the
+  checks it could not make, each with the reason.
 - `links.ndjson`: `from`, `to` and anchor `text` of each internal link.
 - `structured-data.ndjson`: the JSON-LD blocks of each page that has any; `{"invalid": ...}` is a
   block that is not valid JSON.
@@ -39,12 +47,54 @@ description: How to read a site's crawl, Search Console, Bing Webmaster and spee
 The crawler reads served HTML and runs no JavaScript. A page with almost no words may be rendered in
 the browser: that is T07, not thin content (M05).
 
+## What the crawl already decided
+
+`seo-crawl` writes a finding for each of these, with the default severity and the values in
+`evidence`; `evidence.checks` names the exact checks that fired:
+
+| Finding | Fires when |
+| --- | --- |
+| M01, M02 | title or description missing, duplicate, or out of range by more than the margin |
+| M03 | no H1, or more than one |
+| M04 | `og:title`, `og:type`, `og:image`, `og:url` or `twitter:card` missing |
+| T02 | the sitemap lists URLs that cannot be indexed |
+| T03 | a page answers 4xx or 5xx |
+| T05 | the home page or a key page is `noindex` |
+| T09 | canonical to another URL |
+| T10 | wrong hreflang code, no self link, no link back, or a target that cannot be indexed |
+| P02 | images without `alt`, or without `width` and `height` |
+| L01 | orphan page, or more than 3 clicks from the home page (complete crawls only) |
+| S01 | the home page's business markup is missing or lacks a property, `sameAs` included |
+| S06 | JSON-LD that is not valid JSON |
+
+Two pages that hreflang links as language versions of each other are not duplicates for sharing a
+title or a description.
+
+Your part is the judgement the code cannot make:
+
+1. Read each finding listed in `checks.json` under `written` and `unchanged`.
+2. Decide what it means on this site. One cause in a shared template or data file can explain many
+   findings: say so once and name the file.
+3. Rewrite a finding only to lower its severity, with the reason in `description`, or to add what
+   you found out. Keep its `check_id`, `page_url` and every value already in `evidence`: the next
+   crawl recognises the finding by them.
+4. Write a proposal for each one you can fix (`on-page-changes`). One edit that fixes several
+   findings is one proposal: `finding` names the first and `rationale` the others.
+5. Each finding left without a proposal gets its reason in your reply: what is missing (an approved
+   fact, the file, the owner's decision), or why the finding does not matter or is wrong here. Group
+   the ids that share a reason. "Low impact" alone is not a reason when you could write the edit.
+
+The other checks of the playbook, and the parts of these that need judgement, stay yours: an H1 that
+does not fit the title, a `noindex` on another page that should be found, a sitemap that is missing
+or not submitted, a canonical that is missing, heavy or lazy-loaded images, review markup.
+
 ## Finding
 
 Every finding carries check id, severity and evidence URL (the other fields are in
 `findings-and-proposals`):
 
-- `check_id`: the check id from the catalogue below.
+- `check_id`: the playbook check it refines, or its own id from the catalogue below when it refines
+  none.
 - `severity`: the severity the catalogue gives that check (`critical`, `high`, `medium`, `low`,
   `info`).
 - `page_url`: the evidence URL, the address where the problem can be seen. Never empty.
@@ -57,13 +107,17 @@ Example (invented site):
 
 ```json
 {
-  "check_id": "page.http_error",
+  "check_id": "T03",
   "severity": "high",
   "category": "crawlability",
   "page_url": "https://example-plumbing.test/servicios/fugas",
   "title": "Service page returns 404",
   "description": "The crawl got status 404 for /servicios/fugas.",
-  "evidence": { "status_code": 404, "crawled_at": "2026-12-01T09:00:00Z" },
+  "evidence": {
+    "checks": ["page.http_error"],
+    "status_code": 404,
+    "crawled_at": "2026-12-01T09:00:00Z"
+  },
   "recommendation": "Restore the page, or point both links and the sitemap at a live service page."
 }
 ```
@@ -75,18 +129,21 @@ An indexable page is a `pages.ndjson` row with `indexable` true. `<origin>` is t
 
 ### Crawl: `pages.ndjson`
 
-The playbook's T01, T02, T04, T05, T07, T08, M03, L01–L03 and S01–S06 checks also come from the crawl
-files; record them under their playbook id.
+`seo-crawl` applies the checks of this table itself. The playbook's T01, T04, T07, T08, M05, L02, L03
+and S02–S05 checks also come from the crawl files; those are yours, under their playbook id.
 
 | Check id | Severity | Category | Fires when | Evidence URL | Playbook check |
 | --- | --- | --- | --- | --- | --- |
 | `page.http_error` | high | crawlability | `status_code >= 400` | `url` | `T03` |
-| `page.canonical_elsewhere` | medium | indexation | `status_code` 2xx, no `noindex` in `robots_meta`, `canonical` set and, resolved against `url`, different from it | `url` | `T09` |
+| `page.canonical_elsewhere` | medium | indexation | `status_code` 2xx, no `noindex`, `canonical` set and, resolved against `url`, different from it | `url` | `T09` |
 | `meta.title_missing` | high | metadata | indexable, `title` null or blank | `url` | `M01` |
-| `meta.title_duplicate` | medium | metadata | the same `title` on two or more indexable pages; one finding per page | `url` | `M01` |
+| `meta.title_duplicate` | medium | metadata | the same `title` on two or more indexable pages that are not language versions of each other; one finding per page | `url` | `M01` |
 | `meta.description_missing` | medium | metadata | indexable, `meta_description` null or blank | `url` | `M02` |
-| `meta.description_duplicate` | low | metadata | the same `meta_description` on two or more indexable pages | `url` | `M02` |
+| `meta.description_duplicate` | low | metadata | the same `meta_description` on two or more indexable pages that are not language versions of each other | `url` | `M02` |
+| `meta.title_length` | low | metadata | indexable, `title_length` under 25 or over 65 (30–60, margin 5) | `url` | `M01` |
+| `meta.description_length` | low | metadata | indexable, `meta_description_length` under 60 or over 165 (70–155, margin 10) | `url` | `M02` |
 | `content.h1_missing` | medium | content | indexable, no heading of level 1 | `url` | `M03` |
+| `content.h1_repeated` | low | metadata | indexable, two or more headings of level 1 | `url` | `M03` |
 
 ### Search Console: `seo/data/gsc-*`
 

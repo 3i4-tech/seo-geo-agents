@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   checkEngine,
   enginesWithKey,
+  estimateLines,
   spendCapMicroUsd,
   summarise,
   type AiCheck,
@@ -122,4 +123,16 @@ test("only engines with a key run, and months are counted per engine", () => {
       openai: { answers: 1, brand_mentioned: 0, url_cited: 1, positions: [], competitors: {} },
     },
   });
+});
+
+test("the estimate needs no key and says which engines have none", () => {
+  const lines = estimateLines(names, 10, { [ENGINES.claude.keyEnv]: KEY });
+  expect(lines).toHaveLength(names.length);
+  for (const line of lines) expect(line).toMatch(/^\w+: at most about \$\d+\.\d\d \(/);
+  for (const name of names)
+    expect(lines.find((line) => line.startsWith(`${name}:`))?.includes("no key set")).toBe(
+      name !== "claude",
+    );
+  expect(lines.join()).not.toContain(KEY);
+  expect(estimateLines(["gemini"], 1, {})).toHaveLength(1);
 });

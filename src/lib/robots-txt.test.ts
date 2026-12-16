@@ -202,6 +202,7 @@ test("a robots.txt cut at the size cap drops its last, partial line", async () =
     error: null,
     contentType: "text/plain",
     location: null,
+    xRobotsTag: null,
     mitigated: false,
     body,
     tooLarge: true,

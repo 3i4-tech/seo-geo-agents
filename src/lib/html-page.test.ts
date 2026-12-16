@@ -22,3 +22,30 @@ test("a page nested past the depth limit is refused while it is parsed", () => {
   const html = `<html><body>${"<div>".repeat(LIMITS.depth + 1)}`;
   expect(() => extractPageFacts(html)).toThrow(PageTooComplex);
 });
+
+test("hreflang, social tags and images are read, within limits", () => {
+  const html = `<html><head>
+<link rel="alternate" hreflang="es" href="/es"><link rel="alternate" type="application/rss+xml" href="/feed">
+<link rel="canonical" href="/a"><link rel="canonical" href="/b">
+<meta property="og:title" content="First"><meta property="og:title" content="Second">
+<meta name="og:image" content="/i.png"><meta property="twitter:card" content="summary">
+</head><body><img src="/a.png" alt="" width="40" height="30px" loading="LAZY">
+<img data-src="/b.png" width="100%" height="auto"><img src="data:image/png;base64,AAAA" alt="x">
+</body></html>`;
+  const facts = extractPageFacts(html);
+  expect(facts).toMatchObject({
+    canonical: "/a",
+    hreflang: [{ lang: "es", href: "/es" }],
+    openGraph: { "og:title": "First", "og:image": "/i.png" },
+    twitter: { "twitter:card": "summary" },
+    imageCount: 3,
+    images: [
+      { src: "/a.png", alt: "", width: 40, height: 30, loading: "lazy" },
+      { src: "/b.png", alt: null, width: null, height: null, loading: null },
+      { src: "data:image/png", alt: "x" },
+    ],
+  });
+  const many = extractPageFacts(`<body>${'<img src="/x.png">'.repeat(LIMITS.images + 5)}`);
+  expect(many.images).toHaveLength(LIMITS.images);
+  expect(many.imageCount).toBe(LIMITS.images + 5);
+});

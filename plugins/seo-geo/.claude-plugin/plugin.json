@@ -1,6 +1,6 @@
 {
   "name": "seo-geo",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local SEO, GEO and AEO for Claude Code: a site crawler, an AI-engine visibility check, specialist agents and a playbook. Agents only propose; a person approves every change.",
   "author": { "name": "3i4 Tech", "url": "https://github.com/3i4-tech" },
   "homepage": "https://github.com/3i4-tech/seo-geo-agents",

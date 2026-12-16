@@ -76,7 +76,12 @@ crawler received: diagnose it only from evidence you were given.
 
 The lengths of M01 and M02 are `title_length` and `meta_description_length` in
 `seo/data/pages.ndjson`, counted by the crawler. Quote them; never count characters yourself. A null
-length is no length finding.
+length is no length finding. Both ranges are display guidance, since Google publishes no limit for
+either one, so a length finding needs more than a small margin: a title under 25 or over 65, a
+description under 60 or over 165. Inside the margin there is no finding and no proposal.
+
+`seo-crawl` itself writes the findings of the checks that need no judgement; `technical-audit` lists
+them and says what is left to you.
 
 | `check_id` | `category` | Check | Severity | Leads to | Scope | Subject |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -84,17 +89,17 @@ length is no length finding.
 | T02 | `indexation` | `sitemap.xml` exists, is valid, is submitted to Search Console and Bing, lists only indexable 200 URLs | high | `sitemap` | site | — |
 | T03 | `crawlability` | Internally linked pages answering 4xx or 5xx | high | `broken_link`, `redirect` | page | — |
 | T04 | `crawlability` | Redirect chains and loops; http to https; one host form (www or not) | medium | `redirect` | page | — |
-| T05 | `indexation` | `noindex` on pages that should be indexed, or thin utility pages indexed | high | `other` | page | — |
+| T05 | `indexation` | `noindex` (robots meta or `X-Robots-Tag` header) on pages that should be indexed, or thin utility pages indexed | high | `other` | page | — |
 | T06 | `indexation` | Search Console "crawled / discovered, not indexed"; differences with Bing | medium | diagnosis | page | — |
 | T07 | `crawlability` | The first HTML response holds the main content (no JavaScript needed to see it) | critical | diagnosis | page | — |
 | T08 | `crawlability` | Main navigation uses `<a href>` links, not click handlers | high | `nav_link_fix` | site | — |
 | T09 | `indexation` | Canonical present, self-referencing on indexable pages, no wrong cross-canonicals | medium | `canonical` | page | — |
-| T10 | `indexation` | `hreflang` correct when there are language variants | low | `other` | page | — |
+| T10 | `indexation` | `hreflang` correct when there are language variants: valid codes, a link to itself and links back, targets that can be indexed | low | `other` | page | — |
 | T11 | `crawlability` | The server, CDN or firewall serves the page to the crawlers of T01, not a 403 or a challenge | high | diagnosis, manual recommendation | page | — |
-| M01 | `metadata` | `<title>` unique, 30–60 characters, main intent first, brand last | medium | `meta_title` | page | — |
+| M01 | `metadata` | `<title>` unique, 30–60 characters, main intent first, brand last; a length alone is low | medium | `meta_title` | page | — |
 | M02 | `metadata` | Meta description unique, 70–155 characters, value and call to action | low | `meta_description` | page | — |
 | M03 | `metadata` | One H1 consistent with the title; H2/H3 without skipped levels | low | `heading` | page | — |
-| M04 | `metadata` | Minimal Open Graph and Twitter card tags | low | `other` | page | — |
+| M04 | `metadata` | Minimal Open Graph and Twitter card tags: `og:title`, `og:type`, `og:image`, `og:url`, `twitter:card` | low | `other` | page | — |
 | M05 | `content` | Thin service page: under 300 words or no clear answer to its intent | medium | `content_section` | page | — |
 | M06 | `content` | Answer first: the first section answers the page's main question in one to three sentences | medium | `content_section` | page | — |
 | M07 | `content` | No verifiable data where it would be natural (figures, rules, cases), always with a source | low | `content_section` | page | — |

@@ -5,12 +5,13 @@ import { parseArgs } from "node:util";
 import {
   checkEngine,
   enginesWithKey,
+  estimateLines,
   spendCapMicroUsd,
   summarise,
   type AiCheck,
 } from "./lib/ai-check.ts";
 import { geoFacts, siteQuestions } from "./lib/geo.ts";
-import { ENGINES, estimateMicroUsd, type EngineName } from "./lib/geo-engines.ts";
+import { ENGINES, type EngineName } from "./lib/geo-engines.ts";
 import { findSiteFile, readSite } from "./lib/site.ts";
 import { UsageError } from "./lib/util.ts";
 
@@ -20,6 +21,9 @@ const USAGE = `seo-ai-check [--engine <${NAMES.join("|")}>]... [--dry-run]
 Asks each AI engine that has a key the site's questions, with web search on, and appends to
 seo/data/ai-checks.ndjson whether each answer names the brand, cites the site and names
 competitors; counts per month and engine go to ai-summary.json. The answers are not kept. Each call is billed to your account.
+
+--dry-run calls nothing: it prints the questions and the most each engine may cost, with or
+without a key.
 
 Keys: ${NAMES.map((n) => ENGINES[n].keyEnv).join(", ")}
 Cap per engine and run: GEO_MAX_USD_PER_RUN (1 USD when unset).`;
@@ -38,18 +42,14 @@ async function main(): Promise<void> {
   const file = findSiteFile(process.cwd());
   const site = readSite(file);
   const questions = siteQuestions(site, geoFacts(site));
-  const engines = (values.engine as EngineName[] | undefined) ?? enginesWithKey(process.env);
+  const chosen = values.engine as EngineName[] | undefined;
   if (values["dry-run"]) {
     console.log(questions.map((q, i) => `${String(i + 1)}. ${q}`).join("\n"));
-    for (const name of engines) {
-      const price = ENGINES[name].models[ENGINES[name].defaultModel];
-      if (price === undefined) continue;
-      const most = (estimateMicroUsd(ENGINES[name], price) * questions.length) / 1_000_000;
-      console.log(`${name}: at most about $${most.toFixed(2)} (${ENGINES[name].defaultModel})`);
-    }
+    console.log(estimateLines(chosen ?? NAMES, questions.length, process.env).join("\n"));
     console.log(`cap per engine: $${(spendCapMicroUsd(process.env) / 1_000_000).toFixed(2)}`);
     return;
   }
+  const engines = chosen ?? enginesWithKey(process.env);
   if (engines.length === 0)
     throw new UsageError("missing_api_key", "no engine has a key set; see seo-ai-check --help");
 

@@ -16,6 +16,7 @@ export interface Fetched {
   error: "timeout" | "network" | null;
   contentType: string | null;
   location: string | null;
+  xRobotsTag: string | null;
   mitigated: boolean;
   body: Buffer | null;
   tooLarge: boolean;
@@ -55,6 +56,7 @@ export function httpGet(request: Request, url: string, options: HttpGetOptions):
       error,
       contentType: null,
       location: null,
+      xRobotsTag: null,
       mitigated: false,
       body: null,
       tooLarge: false,
@@ -81,6 +83,7 @@ export function httpGet(request: Request, url: string, options: HttpGetOptions):
         error: null,
         contentType,
         location: response.headers.get("location"),
+        xRobotsTag: response.headers.get("x-robots-tag"),
         mitigated: MITIGATION_HEADERS.some((name) => response.headers.has(name)),
         ...read,
       };

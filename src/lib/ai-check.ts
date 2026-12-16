@@ -66,11 +66,7 @@ export const enginesWithKey = (env: Env): EngineName[] =>
     (name) => (env[ENGINES[name].keyEnv]?.trim() ?? "") !== "",
   );
 
-function setup(engine: Engine, env: Env) {
-  const key = env[engine.keyEnv]?.trim() ?? "";
-  if (key === "") throw new UsageError("missing_api_key", `${engine.keyEnv} is unset`);
-  if (/[\p{Cc}\s]/u.test(key))
-    throw new UsageError("invalid_api_key", `${engine.keyEnv} is not a single token`);
+function pricedModel(engine: Engine, env: Env): { model: string; price: ModelPrice } {
   const model = env[engine.modelEnv]?.trim() || engine.defaultModel;
   if (!MODEL.test(model))
     throw new UsageError("invalid_model", `${engine.modelEnv} is not a model id`);
@@ -79,6 +75,27 @@ function setup(engine: Engine, env: Env) {
     : undefined;
   if (price === undefined)
     throw new UsageError("unpriced_model", `${engine.modelEnv} names a model with no price`);
+  return { model, price };
+}
+
+/** What a run of `count` questions may cost, one line per engine. Needs no key and calls nothing. */
+export function estimateLines(names: readonly EngineName[], count: number, env: Env): string[] {
+  const withKey = new Set(enginesWithKey(env));
+  return names.map((name) => {
+    const engine = ENGINES[name];
+    const { model, price } = pricedModel(engine, env);
+    const most = (estimateMicroUsd(engine, price) * count) / 1_000_000;
+    const key = withKey.has(name) ? "" : `; no key set (${engine.keyEnv}), so it would not run`;
+    return `${name}: at most about $${most.toFixed(2)} (${model})${key}`;
+  });
+}
+
+function setup(engine: Engine, env: Env) {
+  const key = env[engine.keyEnv]?.trim() ?? "";
+  if (key === "") throw new UsageError("missing_api_key", `${engine.keyEnv} is unset`);
+  if (/[\p{Cc}\s]/u.test(key))
+    throw new UsageError("invalid_api_key", `${engine.keyEnv} is not a single token`);
+  const { model, price } = pricedModel(engine, env);
   let version: string | null = null;
   if (engine.versionEnv !== null) {
     version = env[engine.versionEnv]?.trim() || engine.defaultVersion;

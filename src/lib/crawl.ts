@@ -1,5 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { cleanText, extractPageFacts, PageTooComplex, type Heading } from "./html-page.ts";
+import {
+  cleanText,
+  extractPageFacts,
+  PageTooComplex,
+  type Alternate,
+  type Heading,
+  type Image,
+} from "./html-page.ts";
 import {
   CRAWLER_ROBOTS_TOKEN,
   decodeBody,
@@ -34,8 +41,13 @@ export interface Page {
   meta_description: string | null;
   meta_description_length: number | null;
   robots_meta: string | null;
+  x_robots_tag: string | null;
   canonical: string | null;
   indexable: boolean | null;
+  hreflang: Alternate[];
+  open_graph: Record<string, string>;
+  twitter: Record<string, string>;
+  image_count: number;
   headings: Heading[];
   word_count: number | null;
   json_ld_types: string[];
@@ -71,6 +83,7 @@ export interface Crawl {
   pages: Page[];
   links: PageLink[];
   structuredData: { url: string; json_ld: unknown[] }[];
+  images: { url: string; images: Image[] }[];
 }
 
 export interface CrawlOptions {
@@ -84,6 +97,7 @@ export interface CrawlOptions {
 const HTML = /^\s*(text\/html|application\/xhtml\+xml)\b/i;
 const NOINDEX = /(^|[\s,])(noindex|none)($|[\s,])/i;
 const MAX_URL_LENGTH = 2_048;
+const MAX_HEADER_LENGTH = 500;
 const MAX_QUEUED = 5_000;
 const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 const CRAWL_DELAY_CAP_MS = 10_000;
@@ -100,6 +114,25 @@ const WATCHED_CRAWLERS = [
   "Google-Extended",
 ];
 
+// Rules with a value of their own: "max-image-preview: none" is not "none", nor a crawler's name.
+const VALUED_RULE = /\b(unavailable_after|max-(snippet|image-preview|video-preview))\s*:[^,]*/gi;
+const hasNoindex = (rules: string): boolean => NOINDEX.test(rules.replace(VALUED_RULE, ""));
+
+// The header may address one crawler ("otherbot: noindex"); the rules after a name are that
+// crawler's. Only what applies to every crawler or to Googlebot makes a page not indexable.
+export function headerNoindex(header: string | null): boolean {
+  let applies = true;
+  for (const part of (header ?? "").replace(VALUED_RULE, "").split(",")) {
+    const named = /^\s*([\w-]+)\s*:(.*)$/s.exec(part);
+    if (named !== null) applies = named[1]?.toLowerCase() === "googlebot";
+    if (applies && NOINDEX.test(named?.[2] ?? part)) return true;
+  }
+  return false;
+}
+
+export const pageNoindex = (page: Pick<Page, "robots_meta" | "x_robots_tag">): boolean =>
+  hasNoindex(page.robots_meta ?? "") || headerNoindex(page.x_robots_tag);
+
 const normalize = (href: string, from: string): URL | null => {
   const url = URL.parse(href, from);
   if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) return null;
@@ -111,7 +144,7 @@ const normalize = (href: string, from: string): URL | null => {
 const charLength = (text: string | null): number | null =>
   text === null ? null : [...text].length;
 
-const sameUrl = (canonical: string, url: string): boolean =>
+export const sameUrl = (canonical: string, url: string): boolean =>
   normalize(canonical, url)?.href === normalize(url, url)?.href;
 
 function jsonLdTypes(blocks: readonly unknown[]): string[] {
@@ -128,11 +161,15 @@ function jsonLdTypes(blocks: readonly unknown[]): string[] {
   return [...types].sort();
 }
 
-function clicksFromHome(home: string, links: readonly PageLink[]): Map<string, number> {
+function clicksFromHome(
+  home: string,
+  links: readonly PageLink[],
+  reaches: (url: string) => string[],
+): Map<string, number> {
   const out = new Map<string, string[]>();
-  for (const { from, to } of links) out.set(from, [...(out.get(from) ?? []), to]);
-  const clicks = new Map([[home, 0]]);
-  const queue = [home];
+  for (const { from, to } of links) out.set(from, [...(out.get(from) ?? []), ...reaches(to)]);
+  const queue = reaches(home);
+  const clicks = new Map(queue.map((url) => [url, 0]));
   for (let url = queue.shift(); url !== undefined; url = queue.shift())
     for (const to of out.get(url) ?? []) {
       if (clicks.has(to)) continue;
@@ -188,15 +225,26 @@ export async function crawl(site: Site, options: CrawlOptions): Promise<Crawl> {
   const pages: Page[] = [];
   const links: PageLink[] = [];
   const structuredData: Crawl["structuredData"] = [];
+  const images: Crawl["images"] = [];
   let fetched = 0;
   let sitemapFiles: SitemapFile[] = [];
   let sitemapUrlCount = 0;
 
   const finish = (stopReason: string, at: Fetched | null = null): Crawl => {
+    // A link also reaches the page its redirect ends at, and one with a query string the page
+    // without it, which is the one the crawler reads.
+    const redirects = new Map(
+      pages.filter((p) => p.outcome === "redirected").map((p) => [p.url, p.final_url ?? p.url]),
+    );
+    const reaches = (to: string): string[] => {
+      const plain = to.replace(/\?.*$/s, "");
+      return [...new Set([to, plain, redirects.get(plain) ?? plain])];
+    };
     const inlinks = new Map<string, Set<string>>();
     for (const { from, to } of links)
-      if (from !== to) inlinks.set(to, (inlinks.get(to) ?? new Set()).add(from));
-    const clicks = clicksFromHome(base.href, links);
+      for (const url of reaches(to))
+        if (from !== url) inlinks.set(url, (inlinks.get(url) ?? new Set()).add(from));
+    const clicks = clicksFromHome(base.href, links, reaches);
     for (const page of pages) {
       page.inlinks = inlinks.get(page.url)?.size ?? 0;
       page.clicks_from_home = clicks.get(page.url) ?? null;
@@ -223,6 +271,7 @@ export async function crawl(site: Site, options: CrawlOptions): Promise<Crawl> {
       pages,
       links,
       structuredData,
+      images,
     };
   };
 
@@ -278,8 +327,13 @@ export async function crawl(site: Site, options: CrawlOptions): Promise<Crawl> {
       meta_description: null,
       meta_description_length: null,
       robots_meta: null,
+      x_robots_tag: null,
       canonical: null,
       indexable: null,
+      hreflang: [],
+      open_graph: {},
+      twitter: {},
+      image_count: 0,
       headings: [],
       word_count: null,
       json_ld_types: [],
@@ -324,7 +378,9 @@ export async function crawl(site: Site, options: CrawlOptions): Promise<Crawl> {
       return finish("blocked", last);
     }
     const ok = last.status !== null && last.status >= 200 && last.status <= 299;
-    if (!ok) page.indexable = false;
+    page.x_robots_tag =
+      last.xRobotsTag === null ? null : cleanText(last.xRobotsTag, MAX_HEADER_LENGTH);
+    if (!ok || headerNoindex(page.x_robots_tag)) page.indexable = false;
     if (last.body === null || last.tooLarge) {
       page.outcome = last.tooLarge ? "too_large" : "not_html";
       continue;
@@ -351,8 +407,15 @@ export async function crawl(site: Site, options: CrawlOptions): Promise<Crawl> {
     page.json_ld_types = jsonLdTypes(facts.jsonLd);
     if (ok)
       page.indexable =
-        !NOINDEX.test(facts.metaRobots ?? "") &&
-        (page.canonical === null || sameUrl(page.canonical, url));
+        !pageNoindex(page) && (page.canonical === null || sameUrl(page.canonical, url));
+    for (const { lang, href } of facts.hreflang) {
+      const target = normalize(href, url);
+      page.hreflang.push({ lang, href: target?.href.slice(0, MAX_URL_LENGTH) ?? href });
+    }
+    page.open_graph = facts.openGraph;
+    page.twitter = facts.twitter;
+    page.image_count = facts.imageCount;
+    if (facts.images.length > 0) images.push({ url, images: facts.images });
     if (facts.jsonLd.length > 0) structuredData.push({ url, json_ld: facts.jsonLd });
     const linked = new Set<string>();
     for (const { href, text } of facts.links) {

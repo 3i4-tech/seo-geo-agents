@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, expect, test } from "vitest";
-import { crawl } from "./crawl.ts";
+import { crawl, headerNoindex } from "./crawl.ts";
 
 let server: Server | undefined;
 afterEach(() => server?.close());
@@ -95,4 +95,46 @@ test("crawls nothing when robots.txt cannot be read", async () => {
   const { hits, run } = await serve(() => ({ "/robots.txt": [500, ""] }));
   await expect(run()).rejects.toThrow(/robots\.txt is unreachable/);
   expect(hits).toEqual(["/robots.txt"]);
+});
+
+test("X-Robots-Tag counts for indexable when it addresses every crawler or Googlebot", async () => {
+  expect(headerNoindex("noindex, nofollow")).toBe(true);
+  expect(headerNoindex("googlebot: nofollow, noindex")).toBe(true);
+  expect(headerNoindex("otherbot: noindex, nofollow")).toBe(false);
+  expect(headerNoindex("otherbot: noindex, googlebot: none")).toBe(true);
+  expect(headerNoindex("max-image-preview: none, max-snippet: 20")).toBe(false);
+  expect(headerNoindex("unavailable_after: 25 Jun 2030 15:00:00 PST")).toBe(false);
+  expect(headerNoindex(null)).toBe(false);
+  const { origin, run } = await serve(() => ({
+    "/": [200, `<title>Home</title><a href="/hidden">h</a><a href="/file.pdf">f</a>`],
+    "/hidden": [200, "<title>Hidden</title>", { "x-robots-tag": "noindex" }],
+    "/file.pdf": [200, "%PDF", { "content-type": "application/pdf", "x-robots-tag": "none" }],
+  }));
+  const { pages } = await run();
+  const page = (path: string) => pages.find((p) => p.url === origin + path);
+  expect(page("/")).toMatchObject({ indexable: true, x_robots_tag: null });
+  expect(page("/hidden")).toMatchObject({ indexable: false, x_robots_tag: "noindex" });
+  expect(page("/file.pdf")).toMatchObject({ indexable: false, outcome: "not_html" });
+});
+
+test("a link through a redirect or with a query string reaches the page", async () => {
+  const { origin, run } = await serve((o) => ({
+    "/": [301, "", { location: "/en" }],
+    "/en": [200, `<a href="/a">a</a><a href="/b?from=home">b</a>`],
+    "/a": [301, "", { location: "/a/" }],
+    "/a/": [200, `<link rel="alternate" hreflang="es" href="/es/a"><img src="/i.png">`],
+    "/b": [200, "b"],
+    "/sitemap.xml": [200, `<urlset><url><loc>${o}/b</loc></url></urlset>`],
+  }));
+  const { pages, images } = await run();
+  const page = (path: string) => pages.find((p) => p.url === origin + path);
+  expect(page("/en")?.clicks_from_home).toBe(0);
+  expect(page("/a/")).toMatchObject({
+    inlinks: 1,
+    clicks_from_home: 1,
+    image_count: 1,
+    hreflang: [{ lang: "es", href: `${origin}/es/a` }],
+  });
+  expect(page("/b")).toMatchObject({ inlinks: 1, clicks_from_home: 1 });
+  expect(images).toHaveLength(1);
 });

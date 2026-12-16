@@ -27,7 +27,7 @@ The file name (without `.json`) is the item's id and says what it is about, so t
 found twice lands on the same name. Join the parts with `--`:
 
 - Page key: the URL's path in lower case, `/` and any other character outside `a-z0-9` as `-`,
-  without leading or trailing `-`; `home` for the home page.
+  without leading or trailing `-`, cut at 200 characters; `home` for the home page.
 - Finding: `<check>--<page key>` for a check whose playbook "Scope" is `page`, `<check>` for a
   `site` check, then `--<subject>` when the catalogue gives it a subject. `<check>` is the playbook
   id in lower case; an audit check uses the playbook check it refines, and its own id with `.` as
@@ -38,7 +38,9 @@ found twice lands on the same name. Join the parts with `--`:
 
 Look for the name with Glob before you write it:
 
-- An `open` finding already there: leave it, or replace it when the evidence is newer.
+- An `open` finding already there: leave it, or replace it when the evidence is newer. `seo-crawl`
+  writes some findings itself and follows these same rules; to add to one of those, keep the values
+  it has in `evidence` (`technical-audit`).
 - An `ignored` finding: a person decided; leave it. A `resolved` one seen again: write it `open`.
 - A proposal with any `status` but `pending`: never overwrite it and never propose it again under
   another name. Name it in your reply if the evidence changed.
@@ -72,7 +74,7 @@ Look for the name with Glob before you write it:
 | `page_url` | The page it changes |
 | `file_changes` | One `{ "file", "find", "replace" }` per edit; a new file has `"find": null` |
 | `draft` | The path of its draft in `seo/drafts/`, when it has one |
-| `finding` | The id of the finding it answers |
+| `finding` | The id of the finding it answers; when it answers several, the first, with the others in `rationale` |
 
 Every draft is written in the site's language (`locale` in `seo/site.json`) and carries its list of
 claims (`fact-sheet`). A review reply greets with `{{reviewer_first_name}}`, never the name.

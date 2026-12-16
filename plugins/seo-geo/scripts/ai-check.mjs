@@ -597,6 +597,7 @@ function httpGet(request, url, options) {
       error,
       contentType: null,
       location: null,
+      xRobotsTag: null,
       mitigated: false,
       body: null,
       tooLarge: false
@@ -624,6 +625,7 @@ function httpGet(request, url, options) {
         error: null,
         contentType,
         location: response.headers.get("location"),
+        xRobotsTag: response.headers.get("x-robots-tag"),
         mitigated: MITIGATION_HEADERS.some((name) => response.headers.has(name)),
         ...read
       };
@@ -682,18 +684,32 @@ function spendCapMicroUsd(env) {
   return Math.round(usd * 1e6);
 }
 var enginesWithKey = (env) => Object.keys(ENGINES).filter((name) => (env[ENGINES[name].keyEnv]?.trim() ?? "") !== "");
-function setup(engine, env) {
-  const key = env[engine.keyEnv]?.trim() ?? "";
-  if (key === "")
-    throw new UsageError("missing_api_key", `${engine.keyEnv} is unset`);
-  if (/[\p{Cc}\s]/u.test(key))
-    throw new UsageError("invalid_api_key", `${engine.keyEnv} is not a single token`);
+function pricedModel(engine, env) {
   const model = env[engine.modelEnv]?.trim() || engine.defaultModel;
   if (!MODEL.test(model))
     throw new UsageError("invalid_model", `${engine.modelEnv} is not a model id`);
   const price = Object.hasOwn(engine.models, model) ? engine.models[model] : undefined;
   if (price === undefined)
     throw new UsageError("unpriced_model", `${engine.modelEnv} names a model with no price`);
+  return { model, price };
+}
+function estimateLines(names, count, env) {
+  const withKey = new Set(enginesWithKey(env));
+  return names.map((name) => {
+    const engine = ENGINES[name];
+    const { model, price } = pricedModel(engine, env);
+    const most = estimateMicroUsd(engine, price) * count / 1e6;
+    const key = withKey.has(name) ? "" : `; no key set (${engine.keyEnv}), so it would not run`;
+    return `${name}: at most about $${most.toFixed(2)} (${model})${key}`;
+  });
+}
+function setup(engine, env) {
+  const key = env[engine.keyEnv]?.trim() ?? "";
+  if (key === "")
+    throw new UsageError("missing_api_key", `${engine.keyEnv} is unset`);
+  if (/[\p{Cc}\s]/u.test(key))
+    throw new UsageError("invalid_api_key", `${engine.keyEnv} is not a single token`);
+  const { model, price } = pricedModel(engine, env);
   let version = null;
   if (engine.versionEnv !== null) {
     version = env[engine.versionEnv]?.trim() || engine.defaultVersion;
@@ -901,6 +917,9 @@ Asks each AI engine that has a key the site's questions, with web search on, and
 seo/data/ai-checks.ndjson whether each answer names the brand, cites the site and names
 competitors; counts per month and engine go to ai-summary.json. The answers are not kept. Each call is billed to your account.
 
+--dry-run calls nothing: it prints the questions and the most each engine may cost, with or
+without a key.
+
 Keys: ${NAMES.map((n) => ENGINES[n].keyEnv).join(", ")}
 Cap per engine and run: GEO_MAX_USD_PER_RUN (1 USD when unset).`;
 async function main() {
@@ -919,20 +938,16 @@ async function main() {
   const file = findSiteFile(process.cwd());
   const site = readSite(file);
   const questions = siteQuestions(site, geoFacts(site));
-  const engines = values.engine ?? enginesWithKey(process.env);
+  const chosen = values.engine;
   if (values["dry-run"]) {
     console.log(questions.map((q, i) => `${String(i + 1)}. ${q}`).join(`
 `));
-    for (const name of engines) {
-      const price = ENGINES[name].models[ENGINES[name].defaultModel];
-      if (price === undefined)
-        continue;
-      const most = estimateMicroUsd(ENGINES[name], price) * questions.length / 1e6;
-      console.log(`${name}: at most about $${most.toFixed(2)} (${ENGINES[name].defaultModel})`);
-    }
+    console.log(estimateLines(chosen ?? NAMES, questions.length, process.env).join(`
+`));
     console.log(`cap per engine: $${(spendCapMicroUsd(process.env) / 1e6).toFixed(2)}`);
     return;
   }
+  const engines = chosen ?? enginesWithKey(process.env);
   if (engines.length === 0)
     throw new UsageError("missing_api_key", "no engine has a key set; see seo-ai-check --help");
   const out = join2(dirname2(file), "data", "ai-checks.ndjson");

@@ -1,0 +1,13 @@
+{
+  "name": "seo-geo-agents",
+  "description": "Local SEO, GEO and AEO skills and agents for Claude Code.",
+  "owner": { "name": "3i4 Tech", "url": "https://github.com/3i4-tech" },
+  "plugins": [
+    {
+      "name": "seo-geo",
+      "source": "./plugins/seo-geo",
+      "description": "Crawl a site, measure its visibility in AI engines, and get findings and proposals a person approves.",
+      "category": "marketing"
+    }
+  ]
+}
